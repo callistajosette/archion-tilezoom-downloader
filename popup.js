@@ -1,54 +1,53 @@
-/**
- * Fetch processed XHR response bodies to display in pop-up
- */
-document.addEventListener('DOMContentLoaded', function() {
-    const listElement = document.getElementById('xhr-list');
-
-    chrome.storage.local.get(['xhrData'], function(result) {
-        const xhrData = result.xhrData || [];
-        xhrData.forEach(data => {
-            if (data.tiles) {
-                data.tiles.forEach(tile => {
-                    const item = document.createElement('div');
-                    item.classList.add('xhr-item');
-                    item.textContent = `Tile: ${tile.tile}, URL: ${tile.fullUrl}`;
-                    listElement.appendChild(item);
-                });
-            }
-        });
-    });
-});
-
-/**
- * Toggle recording on/off
- */
-document.addEventListener('DOMContentLoaded', function() {
-    const toggle = document.getElementById('recordToggle');
-
-    chrome.storage.local.get(['isRecording'], function(result) {
-        toggle.checked = result.isRecording || false;
-    });
-
-    toggle.addEventListener('change', function() {
-        const isRecording = toggle.checked;
-        chrome.storage.local.set({ isRecording });
-        chrome.runtime.sendMessage({ type: 'RECORDING_TOGGLE', isRecording });
-    });
-});
-
-/**
- * Reconstruct original image
- */
 document.addEventListener('DOMContentLoaded', async function() {
-    const listElement = document.getElementById('imageDropdown');
+    const toggle = document.getElementById('recordToggle');
     const downloadBtn = document.getElementById('downloadBtn');
-    const tileGrid = document.createElement('div');
+    const imageDropdown = document.getElementById('imageDropdown');
+    const xhrDropdown = document.getElementById('xhrDropdown');
+    const xhrList = document.getElementById('xhr-list');
+
+    // Start SVG fetch immediately without blocking storage reads or tile downloads
+    const svgUrl = 'https://www.archion.de/typo3conf/ext/archion_sitepackage/Resources/Public/Images/archion_logo_teaser_search.svg';
+    const svgPromise = fetchSvg(svgUrl).then(prepareSvg);
+
+    // Single batched storage read
+    const { isRecording = false, xhrData = [] } = await chrome.storage.local.get(['isRecording', 'xhrData']);
+    toggle.checked = isRecording;
+
+    toggle.addEventListener('change', () => {
+        const recording = toggle.checked;
+        chrome.storage.local.set({ isRecording: recording });
+        chrome.runtime.sendMessage({ type: 'RECORDING_TOGGLE', isRecording: recording });
+    });
+
+    // Deduplicate tiles once and pre-parse x, y coordinates
+    const allTiles = xhrData.flatMap(data => data.tiles || []);
+    const uniqueTiles = Array.from(new Map(allTiles.map(t => [t.tile, t])).values()).map(t => {
+        const [x, y] = t.tile.split(',').map(Number);
+        return { ...t, x, y };
+    });
+
+    // Lazy-render XHR list only when user opens the dropdown
+    let xhrRendered = false;
+    xhrDropdown.addEventListener('toggle', () => {
+        if (xhrDropdown.open && !xhrRendered) {
+            const frag = document.createDocumentFragment();
+            for (const tile of uniqueTiles) {
+                const item = document.createElement('div');
+                item.classList.add('xhr-item');
+                item.textContent = `Tile: ${tile.tile}, URL: ${tile.fullUrl}`;
+                frag.appendChild(item);
+            }
+            xhrList.appendChild(frag);
+            xhrRendered = true;
+        }
+    });
 
     // Setup 5x5 progress grid
     const gridHeight = 5;
     const gridWidth = 5;
     const numTiles = gridHeight * gridWidth;
 
+    const tileGrid = document.createElement('div');
     tileGrid.id = 'tileGrid';
     tileGrid.style.display = 'grid';
     tileGrid.style.gridTemplateColumns = `repeat(${gridWidth}, 1fr)`;
@@ -56,17 +55,152 @@ document.addEventListener('DOMContentLoaded', async function() {
     tileGrid.style.gap = '2px';
     tileGrid.style.width = '300px';
     tileGrid.style.height = '300px';
-    document.body.insertBefore(tileGrid, listElement);
+    document.body.insertBefore(tileGrid, imageDropdown);
 
-    // Fetch and split Archion SVG logo for progress indicator
-    const svgUrl = 'https://www.archion.de/typo3conf/ext/archion_sitepackage/Resources/Public/Images/archion_logo_teaser_search.svg';
-    const svg = await fetchSvg(svgUrl);
+    const gridTiles = [];
+    const gridFrag = document.createDocumentFragment();
+    for (let i = 0; i < numTiles; i++) {
+        const tile = document.createElement('div');
+        tile.classList.add('tile-placeholder');
+        tile.style.width = '100%';
+        tile.style.height = '100%';
+        tile.style.background = '#b0c4de';
+        tile.style.borderRadius = '4px';
+        tile.style.transition = 'background 0.3s ease-in-out';
+        gridFrag.appendChild(tile);
+        gridTiles.push(tile);
+    }
+    tileGrid.appendChild(gridFrag);
+
+    const canvas = document.createElement('canvas');
+    const ctx = canvas.getContext('2d', { alpha: false });
+    imageDropdown.appendChild(canvas);
+
+    // Export as lossless PNG via Blob
+    downloadBtn.addEventListener('click', () => {
+        downloadBtn.disabled = true;
+        canvas.toBlob(blob => {
+            const url = URL.createObjectURL(blob);
+            const link = document.createElement('a');
+            link.download = 'constructed-image.png';
+            link.href = url;
+            link.click();
+            setTimeout(() => URL.revokeObjectURL(url), 1000);
+            downloadBtn.disabled = false;
+        }, 'image/png');
+    });
+
+    if (uniqueTiles.length === 0) return;
+
+    let svgData = null;
+    svgPromise.then(data => { svgData = data; });
+
+    let loadedCount = 0;
+    let lastProgress = 0;
+
+    function updateProgressGrid(targetProgress) {
+        if (!svgData) return;
+        for (let i = lastProgress; i < targetProgress; i++) {
+            const tileSvg = svgData.svg.cloneNode(true);
+            tileSvg.setAttribute('viewBox', svgData.positions[i].viewBox);
+            tileSvg.setAttribute('width', '100%');
+            tileSvg.setAttribute('height', '100%');
+            tileSvg.setAttribute('preserveAspectRatio', 'none');
+            tileSvg.style.display = 'block';
+
+            gridTiles[i].classList.add('tile-loaded');
+            gridTiles[i].replaceChildren(tileSvg);
+        }
+        lastProgress = targetProgress;
+    }
+
+    // --- PHASE 1: Probe 3-4 key tiles to lock in exact canvas dimensions & overlap ---
+    const maxX = Math.max(...uniqueTiles.map(t => t.x));
+    const maxY = Math.max(...uniqueTiles.map(t => t.y));
+
+    const probeSet = new Set([
+        uniqueTiles.find(t => t.x === 0),
+        uniqueTiles.find(t => t.x > 0 && t.x < maxX),
+        uniqueTiles.find(t => t.y === 0),
+        uniqueTiles.find(t => t.y > 0 && t.y < maxY),
+        uniqueTiles.find(t => t.x === maxX),
+        uniqueTiles.find(t => t.y === maxY)
+    ].filter(Boolean));
+
+    const probeResults = await Promise.all(
+        Array.from(probeSet).map(async tile => ({
+            ...tile,
+            bitmap: await loadBitmap(tile.fullUrl)
+        }))
+    );
+
+    const col0Tile = probeResults.find(t => t.x === 0);
+    const interiorXTile = probeResults.find(t => t.x > 0 && t.x < maxX);
+    const row0Tile = probeResults.find(t => t.y === 0);
+    const interiorYTile = probeResults.find(t => t.y > 0 && t.y < maxY);
+    const lastColTile = probeResults.find(t => t.x === maxX);
+    const lastRowTile = probeResults.find(t => t.y === maxY);
+
+    let overlap = 0;
+    let step = col0Tile ? col0Tile.bitmap.width : 256;
+
+    if (col0Tile && interiorXTile && interiorXTile.bitmap.width > col0Tile.bitmap.width) {
+        overlap = interiorXTile.bitmap.width - col0Tile.bitmap.width;
+        step = col0Tile.bitmap.width - overlap;
+    } else if (row0Tile && interiorYTile && interiorYTile.bitmap.height > row0Tile.bitmap.height) {
+        overlap = interiorYTile.bitmap.height - row0Tile.bitmap.height;
+        step = row0Tile.bitmap.height - overlap;
+    }
+
+    canvas.width = (maxX === 0 ? 0 : maxX * step - overlap) + lastColTile.bitmap.width;
+    canvas.height = (maxY === 0 ? 0 : maxY * step - overlap) + lastRowTile.bitmap.height;
+
+    function drawTile(x, y, bitmap) {
+        const drawX = x === 0 ? 0 : x * step - overlap;
+        const drawY = y === 0 ? 0 : y * step - overlap;
+        ctx.drawImage(bitmap, drawX, drawY);
+        bitmap.close(); // Immediately free memory
+
+        loadedCount++;
+        updateProgressGrid(Math.floor((loadedCount / uniqueTiles.length) * numTiles));
+    }
+
+    // Draw probe tiles immediately
+    for (const { x, y, bitmap } of probeResults) {
+        drawTile(x, y, bitmap);
+    }
+
+    // --- PHASE 2: Stream remaining tiles directly onto the canvas as they finish ---
+    const queue = uniqueTiles.filter(t => !probeSet.has(t));
+
+    const workers = Array.from({ length: 8 }, async () => {
+        while (queue.length > 0) {
+            const tile = queue.shift();
+            const bitmap = await loadBitmap(tile.fullUrl);
+            drawTile(tile.x, tile.y, bitmap);
+        }
+    });
+
+    await Promise.all(workers);
+
+    if (!svgData) svgData = await svgPromise;
+    updateProgressGrid(numTiles);
+    downloadBtn.disabled = false;
+});
+
+async function fetchSvg(url) {
+    const response = await fetch(url);
+    const text = await response.text();
+    return new DOMParser().parseFromString(text, 'image/svg+xml').querySelector('svg');
+}
+
+function prepareSvg(svg) {
+    const gridWidth = 5;
+    const gridHeight = 5;
     const [vx, vy, vWidth, vHeight] = svg.getAttribute('viewBox').split(' ').map(Number);
-
     const paddingFactor = 0.3;
     const paddingX = (vWidth * paddingFactor) / 2;
     const paddingY = (vHeight * paddingFactor) / 2;
-
     const paddedX = vx - paddingX;
     const paddedY = vy - paddingY;
     const paddedWidth = vWidth + 2 * paddingX;
@@ -76,154 +210,19 @@ document.addEventListener('DOMContentLoaded', async function() {
 
     svg.setAttribute('viewBox', `${paddedX} ${paddedY} ${paddedWidth} ${paddedHeight}`);
 
-    const svgTilePositions = [];
+    const positions = [];
     for (let row = 0; row < gridHeight; row++) {
         for (let col = 0; col < gridWidth; col++) {
-            const tileX = paddedX + col * svgTileWidth;
-            const tileY = paddedY + row * svgTileHeight;
-            svgTilePositions.push({
-                viewBox: `${tileX} ${tileY} ${svgTileWidth} ${svgTileHeight}`
+            positions.push({
+                viewBox: `${paddedX + col * svgTileWidth} ${paddedY + row * svgTileHeight} ${svgTileWidth} ${svgTileHeight}`
             });
         }
     }
-
-    const gridTiles = [];
-    for (let i = 0; i < numTiles; i++) {
-        const tile = document.createElement('div');
-        tile.classList.add('tile-placeholder');
-        tile.style.width = '100%';
-        tile.style.height = '100%';
-        tile.style.background = '#b0c4de';
-        tile.style.borderRadius = '4px';
-        tile.style.transition = 'background 0.3s ease-in-out';
-        tileGrid.appendChild(tile);
-        gridTiles.push(tile);
-    }
-
-    const canvas = document.createElement('canvas');
-    const ctx = canvas.getContext('2d');
-    listElement.appendChild(canvas);
-
-    chrome.storage.local.get(['xhrData'], async function(result) {
-        const xhrData = result.xhrData || [];
-        const allTiles = xhrData.flatMap(data => data.tiles || []);
-        if (allTiles.length === 0) return;
-
-        // Deduplicate tiles by "x,y" coordinate
-        const uniqueTiles = Array.from(
-            new Map(allTiles.map(tile => [tile.tile, tile])).values()
-        );
-
-        // Load all tiles in parallel (8 at a time) so we know exact natural dimensions
-        const loaded = [];
-        const queue = [...uniqueTiles];
-        let loadedCount = 0;
-        let lastProgress = 0;
-
-        const workers = Array.from({ length: 8 }, async () => {
-            while (queue.length > 0) {
-                const tile = queue.shift();
-                const img = await loadImage(tile.fullUrl);
-                const [x, y] = tile.tile.split(',').map(Number);
-                loaded.push({ x, y, img });
-
-                loadedCount++;
-                const progress = Math.floor((loadedCount / uniqueTiles.length) * numTiles);
-                for (let i = lastProgress; i < progress; i++) {
-                    const tileSvg = svg.cloneNode(true);
-                    tileSvg.setAttribute('viewBox', svgTilePositions[i].viewBox);
-                    tileSvg.setAttribute('width', '100%');
-                    tileSvg.setAttribute('height', '100%');
-                    tileSvg.setAttribute('preserveAspectRatio', 'none');
-                    tileSvg.style.display = 'block';
-
-                    gridTiles[i].classList.add('tile-loaded');
-                    gridTiles[i].replaceChildren(tileSvg);
-                }
-                lastProgress = progress;
-            }
-        });
-
-        await Promise.all(workers);
-
-        // Determine grid bounds
-        const maxX = Math.max(...loaded.map(t => t.x));
-        const maxY = Math.max(...loaded.map(t => t.y));
-
-        // Detect DeepZoom tile overlap & grid step automatically from col 0 vs interior tiles
-        const col0Tile = loaded.find(t => t.x === 0);
-        const interiorXTile = loaded.find(t => t.x > 0 && t.x < maxX);
-        const row0Tile = loaded.find(t => t.y === 0);
-        const interiorYTile = loaded.find(t => t.y > 0 && t.y < maxY);
-
-        let overlap = 0;
-        let step = col0Tile ? col0Tile.img.naturalWidth : 256;
-
-        if (col0Tile && interiorXTile && interiorXTile.img.naturalWidth > col0Tile.img.naturalWidth) {
-            overlap = interiorXTile.img.naturalWidth - col0Tile.img.naturalWidth;
-            step = col0Tile.img.naturalWidth - overlap;
-        } else if (row0Tile && interiorYTile && interiorYTile.img.naturalHeight > row0Tile.img.naturalHeight) {
-            overlap = interiorYTile.img.naturalHeight - row0Tile.img.naturalHeight;
-            step = row0Tile.img.naturalHeight - overlap;
-        }
-
-        // Compute exact full-image dimensions from the rightmost and bottommost tiles
-        const lastColTile = loaded.find(t => t.x === maxX);
-        const lastRowTile = loaded.find(t => t.y === maxY);
-
-        const totalWidth = (maxX === 0 ? 0 : maxX * step - overlap) + lastColTile.img.naturalWidth;
-        const totalHeight = (maxY === 0 ? 0 : maxY * step - overlap) + lastRowTile.img.naturalHeight;
-
-        canvas.width = totalWidth;
-        canvas.height = totalHeight;
-        ctx.clearRect(0, 0, canvas.width, canvas.height);
-
-        // Draw every tile at exact 1:1 native pixels (zero stretching, zero seams)
-        for (const { x, y, img } of loaded) {
-            const drawX = x === 0 ? 0 : x * step - overlap;
-            const drawY = y === 0 ? 0 : y * step - overlap;
-            ctx.drawImage(img, drawX, drawY);
-        }
-
-        downloadBtn.disabled = false;
-    });
-});
-
-// Fetch and parse the SVG logo
-async function fetchSvg(url) {
-    const response = await fetch(url);
-    const text = await response.text();
-    const parser = new DOMParser();
-    return parser.parseFromString(text, 'image/svg+xml').querySelector('svg');
+    return { svg, positions };
 }
 
-// Load a single tile image
-function loadImage(url) {
-    return new Promise((resolve, reject) => {
-        const img = new Image();
-        img.crossOrigin = 'Anonymous';
-        img.onload = () => resolve(img);
-        img.onerror = reject;
-        img.src = url;
-    });
+async function loadBitmap(url) {
+    const response = await fetch(url, { credentials: 'include' });
+    const blob = await response.blob();
+    return createImageBitmap(blob);
 }
-
-/**
- * Download reconstructed image via Blob (avoids main-thread Base64 freeze)
- */
-document.addEventListener('DOMContentLoaded', function() {
-    const downloadBtn = document.getElementById('downloadBtn');
-    downloadBtn.addEventListener('click', function() {
-        const canvas = document.querySelector('canvas');
-        if (!canvas) return;
-
-        canvas.toBlob(blob => {
-            const url = URL.createObjectURL(blob);
-            const link = document.createElement('a');
-            link.download = 'constructed-image.png';
-            link.href = url;
-            link.click();
-            setTimeout(() => URL.revokeObjectURL(url), 1000);
-        }, 'image/png');
-    });
-});
