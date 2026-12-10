@@ -24,7 +24,7 @@
             <div id="statusText" class="status-text">Switch Capture on and zoom on Archion to gather tiles</div>
         </section>
 
-        <button id="downloadBtn" class="btn-primary" disabled>
+        <button id="downloadBtn" class="btn-primary not-ready">
             <span id="downloadBtnText">Download PNG</span>
             <span class="btn-arrow" aria-hidden="true">↓</span>
         </button>
@@ -47,7 +47,12 @@
                         <polyline points="6 9 12 15 18 9"/>
                     </svg>
                 </summary>
-                <div id="xhr-list" class="accordion-body xhr-list"></div>
+                <div class="accordion-body">
+                    <div id="xhrToolbar" class="xhr-toolbar" hidden>
+                        <button id="copyUrlsBtn" class="btn-copy" type="button">Copy All URLs</button>
+                    </div>
+                    <div id="xhr-list" class="xhr-list"></div>
+                </div>
             </details>
         </div>
     </main>

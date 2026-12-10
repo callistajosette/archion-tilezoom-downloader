@@ -6,12 +6,14 @@ document.addEventListener('DOMContentLoaded', async function() {
     const statusText = document.getElementById('statusText');
     const canvasContainer = document.getElementById('canvasContainer');
     const xhrDropdown = document.getElementById('xhrDropdown');
+    const xhrToolbar = document.getElementById('xhrToolbar');
+    const copyUrlsBtn = document.getElementById('copyUrlsBtn');
     const xhrList = document.getElementById('xhr-list');
     const tileCountBadge = document.getElementById('tileCountBadge');
 
     // Start SVG fetch immediately without blocking storage reads or tile downloads
     const svgUrl = 'https://www.archion.de/typo3conf/ext/archion_sitepackage/Resources/Public/Images/archion_logo_teaser_search.svg';
-    const svgPromise = fetchSvg(svgUrl).then(prepareSvg);
+    const svgPromise = fetchSvg(svgUrl).then(prepareSvg).catch(() => null);
 
     // Single batched storage read
     const { isRecording = false, xhrData = [] } = await chrome.storage.local.get(['isRecording', 'xhrData']);
@@ -31,6 +33,26 @@ document.addEventListener('DOMContentLoaded', async function() {
     });
 
     tileCountBadge.textContent = uniqueTiles.length;
+
+    if (uniqueTiles.length > 0) {
+        xhrToolbar.hidden = false;
+    }
+
+    // Copy raw tile URLs (one per line) to clipboard
+    let copyTimeout = null;
+    copyUrlsBtn.addEventListener('click', async () => {
+        if (uniqueTiles.length === 0) return;
+        try {
+            await navigator.clipboard.writeText(uniqueTiles.map(t => t.fullUrl).join('\n'));
+            copyUrlsBtn.textContent = 'Copied';
+            clearTimeout(copyTimeout);
+            copyTimeout = setTimeout(() => {
+                copyUrlsBtn.textContent = 'Copy All URLs';
+            }, 1500);
+        } catch (err) {
+            console.error('Failed to copy URLs:', err);
+        }
+    });
 
     // Lazy-render XHR list only when user opens the dropdown
     let xhrRendered = false;
@@ -66,33 +88,51 @@ document.addEventListener('DOMContentLoaded', async function() {
     tileGrid.appendChild(gridFrag);
 
     const canvas = document.createElement('canvas');
+    canvas.width = 0;
+    canvas.height = 0;
     const ctx = canvas.getContext('2d', { alpha: false });
-    canvasContainer.appendChild(canvas);
 
-    // Export as lossless PNG via Blob
-    downloadBtn.addEventListener('click', () => {
-        downloadBtn.disabled = true;
+    // Always clickable; exports whatever is currently drawn on the canvas
+    let isEncoding = false;
+    downloadBtn.addEventListener('click', async () => {
+        if (isEncoding || canvas.width === 0 || canvas.height === 0) return;
+
+        isEncoding = true;
+        const prevText = downloadBtnText.textContent;
         downloadBtnText.textContent = 'Encoding PNG...';
+
+        const filename = await getArchivalFilename();
+
         canvas.toBlob(blob => {
-            const url = URL.createObjectURL(blob);
-            const link = document.createElement('a');
-            link.download = 'constructed-image.png';
-            link.href = url;
-            link.click();
-            setTimeout(() => URL.revokeObjectURL(url), 1000);
-            downloadBtnText.textContent = 'Download PNG';
-            downloadBtn.disabled = false;
+            if (blob) {
+                const url = URL.createObjectURL(blob);
+                const link = document.createElement('a');
+                link.download = filename;
+                link.href = url;
+                link.click();
+                setTimeout(() => URL.revokeObjectURL(url), 1000);
+            }
+            downloadBtnText.textContent = prevText;
+            isEncoding = false;
         }, 'image/png');
     });
 
-    if (uniqueTiles.length === 0) return;
+    if (uniqueTiles.length === 0) {
+        const emptyMsg = document.createElement('div');
+        emptyMsg.className = 'empty-preview';
+        emptyMsg.textContent = 'No image stitched yet.';
+        canvasContainer.appendChild(emptyMsg);
+        return;
+    }
 
+    canvasContainer.appendChild(canvas);
     statusText.textContent = `Stitching 0 / ${uniqueTiles.length} tiles...`;
 
     let svgData = null;
     svgPromise.then(data => { svgData = data; });
 
     let loadedCount = 0;
+    let failedCount = 0;
     let lastProgress = 0;
 
     function updateProgressGrid(targetProgress) {
@@ -111,80 +151,108 @@ document.addEventListener('DOMContentLoaded', async function() {
         lastProgress = targetProgress;
     }
 
-    // --- PHASE 1: Probe key tiles to lock in exact canvas dimensions & overlap ---
-    const maxX = Math.max(...uniqueTiles.map(t => t.x));
-    const maxY = Math.max(...uniqueTiles.map(t => t.y));
+    try {
+        // --- PHASE 1: Probe key tiles to lock in exact canvas dimensions & overlap ---
+        const maxX = Math.max(...uniqueTiles.map(t => t.x));
+        const maxY = Math.max(...uniqueTiles.map(t => t.y));
 
-    const probeSet = new Set([
-        uniqueTiles.find(t => t.x === 0),
-        uniqueTiles.find(t => t.x > 0 && t.x < maxX),
-        uniqueTiles.find(t => t.y === 0),
-        uniqueTiles.find(t => t.y > 0 && t.y < maxY),
-        uniqueTiles.find(t => t.x === maxX),
-        uniqueTiles.find(t => t.y === maxY)
-    ].filter(Boolean));
+        const probeSet = new Set([
+            uniqueTiles.find(t => t.x === 0),
+            uniqueTiles.find(t => t.x > 0 && t.x < maxX),
+            uniqueTiles.find(t => t.y === 0),
+            uniqueTiles.find(t => t.y > 0 && t.y < maxY),
+            uniqueTiles.find(t => t.x === maxX),
+            uniqueTiles.find(t => t.y === maxY)
+        ].filter(Boolean));
 
-    const probeResults = await Promise.all(
-        Array.from(probeSet).map(async tile => ({
-            ...tile,
-            bitmap: await loadBitmap(tile.fullUrl)
-        }))
-    );
+        const probeResults = await Promise.all(
+            Array.from(probeSet).map(async tile => ({
+                ...tile,
+                bitmap: await loadBitmapWithRetry(tile.fullUrl)
+            }))
+        );
 
-    const col0Tile = probeResults.find(t => t.x === 0);
-    const interiorXTile = probeResults.find(t => t.x > 0 && t.x < maxX);
-    const row0Tile = probeResults.find(t => t.y === 0);
-    const interiorYTile = probeResults.find(t => t.y > 0 && t.y < maxY);
-    const lastColTile = probeResults.find(t => t.x === maxX);
-    const lastRowTile = probeResults.find(t => t.y === maxY);
+        const col0Tile = probeResults.find(t => t.x === 0);
+        const interiorXTile = probeResults.find(t => t.x > 0 && t.x < maxX);
+        const row0Tile = probeResults.find(t => t.y === 0);
+        const interiorYTile = probeResults.find(t => t.y > 0 && t.y < maxY);
+        const lastColTile = probeResults.find(t => t.x === maxX);
+        const lastRowTile = probeResults.find(t => t.y === maxY);
 
-    let overlap = 0;
-    let step = col0Tile ? col0Tile.bitmap.width : 256;
+        let overlap = 0;
+        let step = col0Tile ? col0Tile.bitmap.width : 256;
 
-    if (col0Tile && interiorXTile && interiorXTile.bitmap.width > col0Tile.bitmap.width) {
-        overlap = interiorXTile.bitmap.width - col0Tile.bitmap.width;
-        step = col0Tile.bitmap.width - overlap;
-    } else if (row0Tile && interiorYTile && interiorYTile.bitmap.height > row0Tile.bitmap.height) {
-        overlap = interiorYTile.bitmap.height - row0Tile.bitmap.height;
-        step = row0Tile.bitmap.height - overlap;
-    }
-
-    canvas.width = (maxX === 0 ? 0 : maxX * step - overlap) + lastColTile.bitmap.width;
-    canvas.height = (maxY === 0 ? 0 : maxY * step - overlap) + lastRowTile.bitmap.height;
-
-    function drawTile(x, y, bitmap) {
-        const drawX = x === 0 ? 0 : x * step - overlap;
-        const drawY = y === 0 ? 0 : y * step - overlap;
-        ctx.drawImage(bitmap, drawX, drawY);
-        bitmap.close();
-
-        loadedCount++;
-        statusText.textContent = `Stitching ${loadedCount} / ${uniqueTiles.length} tiles...`;
-        updateProgressGrid(Math.floor((loadedCount / uniqueTiles.length) * numTiles));
-    }
-
-    for (const { x, y, bitmap } of probeResults) {
-        drawTile(x, y, bitmap);
-    }
-
-    // --- PHASE 2: Stream remaining tiles directly onto the canvas ---
-    const queue = uniqueTiles.filter(t => !probeSet.has(t));
-
-    const workers = Array.from({ length: 8 }, async () => {
-        while (queue.length > 0) {
-            const tile = queue.shift();
-            const bitmap = await loadBitmap(tile.fullUrl);
-            drawTile(tile.x, tile.y, bitmap);
+        if (col0Tile && interiorXTile && interiorXTile.bitmap.width > col0Tile.bitmap.width) {
+            overlap = interiorXTile.bitmap.width - col0Tile.bitmap.width;
+            step = col0Tile.bitmap.width - overlap;
+        } else if (row0Tile && interiorYTile && interiorYTile.bitmap.height > row0Tile.bitmap.height) {
+            overlap = interiorYTile.bitmap.height - row0Tile.bitmap.height;
+            step = row0Tile.bitmap.height - overlap;
         }
-    });
 
-    await Promise.all(workers);
+        canvas.width = (maxX === 0 ? 0 : maxX * step - overlap) + lastColTile.bitmap.width;
+        canvas.height = (maxY === 0 ? 0 : maxY * step - overlap) + lastRowTile.bitmap.height;
 
-    if (!svgData) svgData = await svgPromise;
-    updateProgressGrid(numTiles);
-    statusText.textContent = `Ready · ${canvas.width} × ${canvas.height} px`;
-    downloadBtn.disabled = false;
+        function drawTile(x, y, bitmap) {
+            const drawX = x === 0 ? 0 : x * step - overlap;
+            const drawY = y === 0 ? 0 : y * step - overlap;
+            ctx.drawImage(bitmap, drawX, drawY);
+            bitmap.close();
+
+            loadedCount++;
+            statusText.textContent = `Stitching ${loadedCount} / ${uniqueTiles.length} tiles...`;
+            updateProgressGrid(Math.floor((loadedCount / uniqueTiles.length) * numTiles));
+        }
+
+        for (const { x, y, bitmap } of probeResults) {
+            drawTile(x, y, bitmap);
+        }
+
+        // --- PHASE 2: Stream remaining tiles directly onto the canvas ---
+        const queue = uniqueTiles.filter(t => !probeSet.has(t));
+
+        const workers = Array.from({ length: 8 }, async () => {
+            while (queue.length > 0) {
+                const tile = queue.shift();
+                try {
+                    const bitmap = await loadBitmapWithRetry(tile.fullUrl);
+                    drawTile(tile.x, tile.y, bitmap);
+                } catch (err) {
+                    failedCount++;
+                    console.warn(`Failed tile [${tile.tile}]:`, err);
+                }
+            }
+        });
+
+        await Promise.all(workers);
+
+        if (!svgData) svgData = await svgPromise;
+        updateProgressGrid(numTiles);
+
+        statusText.textContent = failedCount > 0
+            ? `Ready (${failedCount} tiles failed) · ${canvas.width} × ${canvas.height} px`
+            : `Ready · ${canvas.width} × ${canvas.height} px`;
+        downloadBtn.classList.remove('not-ready');
+    } catch (err) {
+        console.error('Stitching failed:', err);
+        statusText.textContent = 'Tile fetch failed — reload the Archion page and try again';
+    }
 });
+
+async function getArchivalFilename() {
+    try {
+        const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+        if (tab?.title) {
+            const clean = tab.title
+                .replace(/\s*[-|–]\s*Archion.*$/i, '')
+                .replace(/[<>:"/\\|?*]+/g, '')
+                .trim()
+                .replace(/\s+/g, '_');
+            if (clean) return `${clean}.png`;
+        }
+    } catch (_) {}
+    return 'archion-image.png';
+}
 
 async function fetchSvg(url) {
     const response = await fetch(url);
@@ -219,8 +287,16 @@ function prepareSvg(svg) {
     return { svg, positions };
 }
 
-async function loadBitmap(url) {
-    const response = await fetch(url, { credentials: 'include' });
-    const blob = await response.blob();
-    return createImageBitmap(blob);
+async function loadBitmapWithRetry(url, retries = 2) {
+    for (let attempt = 0; attempt <= retries; attempt++) {
+        try {
+            const response = await fetch(url, { credentials: 'include' });
+            if (!response.ok) throw new Error(`HTTP ${response.status}`);
+            const blob = await response.blob();
+            return await createImageBitmap(blob);
+        } catch (err) {
+            if (attempt === retries) throw err;
+            await new Promise(r => setTimeout(r, 300 * (attempt + 1)));
+        }
+    }
 }
