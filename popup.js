@@ -230,8 +230,8 @@ document.addEventListener('DOMContentLoaded', async function() {
         updateProgressGrid(numTiles);
 
         statusText.textContent = failedCount > 0
-            ? `Ready (${failedCount} tiles failed) · ${canvas.width} × ${canvas.height} px`
-            : `Ready · ${canvas.width} × ${canvas.height} px`;
+            ? `${canvas.width} × ${canvas.height} px (${failedCount} tiles failed)`
+            : `${canvas.width} × ${canvas.height} px`;
         downloadBtn.classList.remove('not-ready');
     } catch (err) {
         console.error('Stitching failed:', err);
