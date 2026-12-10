@@ -1,9 +1,13 @@
 document.addEventListener('DOMContentLoaded', async function() {
     const toggle = document.getElementById('recordToggle');
     const downloadBtn = document.getElementById('downloadBtn');
-    const imageDropdown = document.getElementById('imageDropdown');
+    const downloadBtnText = document.getElementById('downloadBtnText');
+    const tileGrid = document.getElementById('tileGrid');
+    const statusText = document.getElementById('statusText');
+    const canvasContainer = document.getElementById('canvasContainer');
     const xhrDropdown = document.getElementById('xhrDropdown');
     const xhrList = document.getElementById('xhr-list');
+    const tileCountBadge = document.getElementById('tileCountBadge');
 
     // Start SVG fetch immediately without blocking storage reads or tile downloads
     const svgUrl = 'https://www.archion.de/typo3conf/ext/archion_sitepackage/Resources/Public/Images/archion_logo_teaser_search.svg';
@@ -26,47 +30,36 @@ document.addEventListener('DOMContentLoaded', async function() {
         return { ...t, x, y };
     });
 
+    tileCountBadge.textContent = uniqueTiles.length;
+
     // Lazy-render XHR list only when user opens the dropdown
     let xhrRendered = false;
     xhrDropdown.addEventListener('toggle', () => {
         if (xhrDropdown.open && !xhrRendered) {
-            const frag = document.createDocumentFragment();
-            for (const tile of uniqueTiles) {
-                const item = document.createElement('div');
-                item.classList.add('xhr-item');
-                item.textContent = `Tile: ${tile.tile}, URL: ${tile.fullUrl}`;
-                frag.appendChild(item);
+            if (uniqueTiles.length === 0) {
+                xhrList.textContent = 'No tiles captured yet.';
+            } else {
+                const frag = document.createDocumentFragment();
+                for (const tile of uniqueTiles) {
+                    const item = document.createElement('div');
+                    item.classList.add('xhr-item');
+                    item.title = tile.fullUrl;
+                    item.textContent = `[${tile.tile}] ${tile.fullUrl}`;
+                    frag.appendChild(item);
+                }
+                xhrList.appendChild(frag);
             }
-            xhrList.appendChild(frag);
             xhrRendered = true;
         }
     });
 
-    // Setup 5x5 progress grid
-    const gridHeight = 5;
-    const gridWidth = 5;
-    const numTiles = gridHeight * gridWidth;
-
-    const tileGrid = document.createElement('div');
-    tileGrid.id = 'tileGrid';
-    tileGrid.style.display = 'grid';
-    tileGrid.style.gridTemplateColumns = `repeat(${gridWidth}, 1fr)`;
-    tileGrid.style.gridTemplateRows = `repeat(${gridHeight}, 1fr)`;
-    tileGrid.style.gap = '2px';
-    tileGrid.style.width = '300px';
-    tileGrid.style.height = '300px';
-    document.body.insertBefore(tileGrid, imageDropdown);
-
+    // Populate 5x5 progress grid placeholders
+    const numTiles = 25;
     const gridTiles = [];
     const gridFrag = document.createDocumentFragment();
     for (let i = 0; i < numTiles; i++) {
         const tile = document.createElement('div');
         tile.classList.add('tile-placeholder');
-        tile.style.width = '100%';
-        tile.style.height = '100%';
-        tile.style.background = '#b0c4de';
-        tile.style.borderRadius = '4px';
-        tile.style.transition = 'background 0.3s ease-in-out';
         gridFrag.appendChild(tile);
         gridTiles.push(tile);
     }
@@ -74,11 +67,12 @@ document.addEventListener('DOMContentLoaded', async function() {
 
     const canvas = document.createElement('canvas');
     const ctx = canvas.getContext('2d', { alpha: false });
-    imageDropdown.appendChild(canvas);
+    canvasContainer.appendChild(canvas);
 
     // Export as lossless PNG via Blob
     downloadBtn.addEventListener('click', () => {
         downloadBtn.disabled = true;
+        downloadBtnText.textContent = 'Encoding PNG...';
         canvas.toBlob(blob => {
             const url = URL.createObjectURL(blob);
             const link = document.createElement('a');
@@ -86,11 +80,14 @@ document.addEventListener('DOMContentLoaded', async function() {
             link.href = url;
             link.click();
             setTimeout(() => URL.revokeObjectURL(url), 1000);
+            downloadBtnText.textContent = 'Download PNG';
             downloadBtn.disabled = false;
         }, 'image/png');
     });
 
     if (uniqueTiles.length === 0) return;
+
+    statusText.textContent = `Stitching 0 / ${uniqueTiles.length} tiles...`;
 
     let svgData = null;
     svgPromise.then(data => { svgData = data; });
@@ -114,7 +111,7 @@ document.addEventListener('DOMContentLoaded', async function() {
         lastProgress = targetProgress;
     }
 
-    // --- PHASE 1: Probe 3-4 key tiles to lock in exact canvas dimensions & overlap ---
+    // --- PHASE 1: Probe key tiles to lock in exact canvas dimensions & overlap ---
     const maxX = Math.max(...uniqueTiles.map(t => t.x));
     const maxY = Math.max(...uniqueTiles.map(t => t.y));
 
@@ -159,18 +156,18 @@ document.addEventListener('DOMContentLoaded', async function() {
         const drawX = x === 0 ? 0 : x * step - overlap;
         const drawY = y === 0 ? 0 : y * step - overlap;
         ctx.drawImage(bitmap, drawX, drawY);
-        bitmap.close(); // Immediately free memory
+        bitmap.close();
 
         loadedCount++;
+        statusText.textContent = `Stitching ${loadedCount} / ${uniqueTiles.length} tiles...`;
         updateProgressGrid(Math.floor((loadedCount / uniqueTiles.length) * numTiles));
     }
 
-    // Draw probe tiles immediately
     for (const { x, y, bitmap } of probeResults) {
         drawTile(x, y, bitmap);
     }
 
-    // --- PHASE 2: Stream remaining tiles directly onto the canvas as they finish ---
+    // --- PHASE 2: Stream remaining tiles directly onto the canvas ---
     const queue = uniqueTiles.filter(t => !probeSet.has(t));
 
     const workers = Array.from({ length: 8 }, async () => {
@@ -185,6 +182,7 @@ document.addEventListener('DOMContentLoaded', async function() {
 
     if (!svgData) svgData = await svgPromise;
     updateProgressGrid(numTiles);
+    statusText.textContent = `Ready · ${canvas.width} × ${canvas.height} px`;
     downloadBtn.disabled = false;
 });
 

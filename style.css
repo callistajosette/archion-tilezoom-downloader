@@ -1,124 +1,318 @@
-/*
- * recorder toggle styling
- */
-.switch {
-    position: relative;
-    display: inline-block;
-    width: 60px;
-    height: 34px;
-  }
+:root {
+    --paper: #ffffff;
+    --paper-tint: #f7f9fc;
+    --archion-blue: #054678;
+    --archion-mid: #0668a0;
+    --archion-light: #b0c4de;
+    --ink: #0a1f33;
+    --ink-muted: #4a637d;
+    --serif: "Georgia", "Iowan Old Style", "Palatino Linotype", "Book Antiqua", serif;
+    --mono: "SFMono-Regular", Consolas, "Liberation Mono", Menlo, monospace;
+}
 
-  .switch input { 
+* {
+    box-sizing: border-box;
+    margin: 0;
+    padding: 0;
+}
+
+body {
+    min-width: 340px;
+    background: var(--paper);
+    color: var(--ink);
+    font-family: var(--serif);
+    font-size: 13px;
+    line-height: 1.45;
+}
+
+/* Gallery Placard Header (white on white, crisp rule) */
+.header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 16px 16px 12px;
+    background: var(--paper);
+    border-bottom: 2px solid var(--archion-blue);
+}
+
+.title {
+    font-family: var(--serif);
+    font-size: 16px;
+    font-weight: 400;
+    letter-spacing: 0.01em;
+    color: var(--archion-blue);
+}
+
+/* Architectural OFF | ON Segmented Capture Switch */
+.capture-toggle {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    cursor: pointer;
+    user-select: none;
+}
+
+.capture-toggle input {
+    position: absolute;
     opacity: 0;
     width: 0;
     height: 0;
-  }
-
-  .slider {
-    position: absolute;
-    cursor: pointer;
-    top: 0;
-    left: 0;
-    right: 0;
-    bottom: 0;
-    background-color: #ccc;
-    -webkit-transition: .4s;
-    transition: .4s;
-  }
-
-  .slider:before {
-    position: absolute;
-    content: "";
-    height: 26px;
-    width: 26px;
-    left: 4px;
-    bottom: 4px;
-    background-color: white;
-    -webkit-transition: .4s;
-    transition: .4s;
-  }
-
-  input:checked + .slider {
-    background-color: #2196F3;
-  }
-
-  input:focus + .slider {
-    box-shadow: 0 0 1px #2196F3;
-  }
-
-  input:checked + .slider:before {
-    -webkit-transform: translateX(26px);
-    -ms-transform: translateX(26px);
-    transform: translateX(26px);
-  }
-
-  /* Rounded sliders */
-  .slider.round {
-    border-radius: 34px;
-  }
-
-  .slider.round:before {
-    border-radius: 50%;
-  }
-  
-/*
- * drop-downs styling
- */
-  details {
-    border: 1px solid #ddd;
-    border-radius: 5px;
-    padding: 5px;
-    margin-bottom: 5px;
 }
 
-summary {
-    cursor: pointer;
-    outline: none;
+.capture-label {
+    font-family: var(--mono);
+    font-size: 9.5px;
+    text-transform: uppercase;
+    letter-spacing: 0.12em;
+    color: var(--ink-muted);
 }
 
-summary::-webkit-details-marker {
-    display: none;
+.capture-switch {
+    display: inline-grid;
+    grid-template-columns: 1fr 1fr;
+    border: 1px solid var(--archion-blue);
+    background: var(--paper);
+    font-family: var(--mono);
+    font-size: 10px;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
 }
 
-/*
- * pop-up body styling
- */
-body {
-  min-width: 400px; /* Set the minimum width */
-  min-height: 300px; /* Set the minimum height */
-  padding: 10px; /* Optional: Add some padding for better looks */
+.capture-switch span {
+    padding: 3px 7px;
+    text-align: center;
+    transition: background-color 0.15s ease, color 0.15s ease;
 }
 
-/*
- * grid ui styling
- */
+/* Default (OFF) State */
+.opt-off {
+    background: var(--archion-light);
+    color: var(--ink);
+}
 
- #tileGrid {
-  display: grid;
-  margin: 10px auto;
-  padding: 0;
-  width: fit-content;
+.opt-on {
+    background: var(--paper);
+    color: var(--archion-light);
+}
+
+/* Active (ON) State */
+.capture-toggle input:checked ~ .capture-switch .opt-off {
+    background: var(--paper);
+    color: var(--archion-light);
+}
+
+.capture-toggle input:checked ~ .capture-switch .opt-on {
+    background: var(--archion-blue);
+    color: var(--paper);
+}
+
+.capture-toggle input:focus-visible ~ .capture-switch {
+    outline: 1px solid var(--archion-blue);
+    outline-offset: 2px;
+}
+
+/* Main Layout */
+.content {
+    padding: 18px 16px 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+}
+
+/* Gallery Mat & 5x5 Tiled SVG Grid */
+.progress-card {
+    background: var(--paper);
+    padding: 4px 0 6px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 14px;
+}
+
+#tileGrid {
+    display: grid;
+    grid-template-columns: repeat(5, 1fr);
+    grid-template-rows: repeat(5, 1fr);
+    gap: 2px;
+    width: 224px;
+    height: 224px;
 }
 
 .tile-placeholder {
-  width: 10px;
-  height: 10px;
-  background: #b0c4de; /* Darkened Archion blue before loading */
-  border-radius: 2px;
-  transition: background 0.2s ease-in-out;
+    width: 100%;
+    height: 100%;
+    background: var(--archion-light);
+    border-radius: 1px;
+    transition: background 0.2s ease-in-out;
+    overflow: hidden;
 }
 
 .tile-loaded {
-  background: #054678; /* Archion blue */
-  animation: shimmer 0.6s ease-in-out forwards;
+    background: var(--archion-blue);
+    animation: shimmer 0.6s ease-in-out forwards;
 }
 
-/* Smooth shimmer effect when loaded */
 @keyframes shimmer {
-  0% { background: #b0c4de; }
-  50% { background: #0668a0; } /* Brighter mid-transition */
-  100% { background: #054678; }
+    0% { background: #b0c4de; }
+    50% { background: #0668a0; }
+    100% { background: #054678; }
 }
 
+.status-text {
+    font-family: var(--serif);
+    font-style: italic;
+    font-size: 12px;
+    color: var(--ink-muted);
+    text-align: center;
+}
 
+/* Minimal Gallery-Placard Download Action */
+.btn-primary {
+    width: 100%;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 11px 14px;
+    background: var(--archion-blue);
+    color: var(--paper);
+    border: none;
+    font-family: var(--serif);
+    font-size: 13.5px;
+    letter-spacing: 0.02em;
+    cursor: pointer;
+    transition: background-color 0.15s ease;
+}
 
+.btn-primary:hover:not(:disabled) {
+    background: var(--archion-mid);
+}
+
+.btn-primary:disabled {
+    background: var(--paper-tint);
+    color: var(--archion-light);
+    cursor: not-allowed;
+}
+
+.btn-arrow {
+    font-family: var(--mono);
+    font-size: 13px;
+    line-height: 1;
+}
+
+/* Hairline Catalog Index Accordions */
+.accordions {
+    display: flex;
+    flex-direction: column;
+    border-top: 1px solid var(--archion-light);
+}
+
+.accordion {
+    background: transparent;
+    border: none;
+    border-bottom: 1px solid var(--archion-light);
+}
+
+.accordion summary {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 10px 2px;
+    font-family: var(--serif);
+    font-size: 13px;
+    color: var(--archion-blue);
+    cursor: pointer;
+    list-style: none;
+    user-select: none;
+    transition: color 0.15s ease;
+}
+
+.accordion summary::-webkit-details-marker {
+    display: none;
+}
+
+.accordion summary:hover {
+    color: var(--archion-mid);
+}
+
+.chevron {
+    width: 13px;
+    height: 13px;
+    color: var(--ink-muted);
+    transition: transform 0.2s ease, color 0.15s ease;
+}
+
+.accordion summary:hover .chevron {
+    color: var(--archion-blue);
+}
+
+.accordion[open] .chevron {
+    transform: rotate(180deg);
+}
+
+.badge {
+    display: inline-block;
+    margin-left: 6px;
+    font-family: var(--mono);
+    font-size: 11px;
+    color: var(--ink-muted);
+}
+
+.badge::before {
+    content: "— ";
+    color: var(--archion-light);
+}
+
+.accordion-body {
+    border-top: 1px dashed var(--archion-light);
+    padding: 10px 0 12px;
+}
+
+/* Unconstrained 1:1 Canvas Preview */
+#canvasContainer canvas {
+    display: block;
+    background: #000;
+}
+
+/* Full-Text XHR List */
+.xhr-list {
+    display: block;
+    font-family: var(--mono);
+    font-size: 11px;
+    color: var(--ink-muted);
+}
+
+.xhr-item {
+    white-space: normal;
+    word-break: break-all;
+    padding: 5px 0;
+    border-bottom: 1px solid #e6edf5;
+}
+
+.xhr-item:last-child {
+    border-bottom: none;
+    padding-bottom: 0;
+}
+
+/* Custom Archival Popup Scrollbars */
+::-webkit-scrollbar {
+    width: 6px;
+    height: 6px;
+}
+
+::-webkit-scrollbar-track {
+    background: var(--paper-tint);
+}
+
+::-webkit-scrollbar-thumb {
+    background: var(--archion-light);
+    border-radius: 0;
+}
+
+::-webkit-scrollbar-thumb:hover {
+    background: var(--archion-blue);
+}
+
+::-webkit-scrollbar-corner {
+    background: var(--paper);
+}

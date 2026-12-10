@@ -1,27 +1,57 @@
 <!DOCTYPE html>
-<html>
+<html lang="en">
 <head>
-    <title>Archion XHR Interceptor</title>
+    <meta charset="UTF-8">
+    <title>Archion Downloader</title>
     <link rel="stylesheet" type="text/css" href="style.css">
 </head>
 <body>
-    <h2>Archion XHR Interceptor</h2>
-    <label class="switch">
-      <input type="checkbox" id="recordToggle">
-      <span class="slider round"></span>
-    </label> Recording
+    <header class="header">
+        <h1 class="title">Archion Downloader</h1>
+        <label class="capture-toggle" title="Toggle tile capture">
+            <input type="checkbox" id="recordToggle">
+            <span class="capture-label">Capture</span>
+            <span class="capture-switch">
+                <span class="opt-off">Off</span>
+                <span class="opt-on">On</span>
+            </span>
+        </label>
+    </header>
 
-  <button id="downloadBtn" disabled>Download Image</button>
-    <details id="imageDropdown">
-      <summary>View Canvas Image</summary>
-      <!-- The canvas will be dynamically inserted here in popup.js -->
-  </details>
-  
-  <details id="xhrDropdown">
-      <summary>View XHR Data</summary>
-      <div id="xhr-list"></div>
-  </details>
-    
+    <main class="content">
+        <section class="progress-card">
+            <div id="tileGrid"></div>
+            <div id="statusText" class="status-text">Switch Capture on and zoom on Archion to gather tiles</div>
+        </section>
+
+        <button id="downloadBtn" class="btn-primary" disabled>
+            <span id="downloadBtnText">Download PNG</span>
+            <span class="btn-arrow" aria-hidden="true">↓</span>
+        </button>
+
+        <div class="accordions">
+            <details id="imageDropdown" class="accordion">
+                <summary>
+                    <span>Preview Stitched Image</span>
+                    <svg class="chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                        <polyline points="6 9 12 15 18 9"/>
+                    </svg>
+                </summary>
+                <div id="canvasContainer" class="accordion-body"></div>
+            </details>
+
+            <details id="xhrDropdown" class="accordion">
+                <summary>
+                    <span>Captured Tiles <span id="tileCountBadge" class="badge">0</span></span>
+                    <svg class="chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                        <polyline points="6 9 12 15 18 9"/>
+                    </svg>
+                </summary>
+                <div id="xhr-list" class="accordion-body xhr-list"></div>
+            </details>
+        </div>
+    </main>
+
     <script src="popup.js"></script>
 </body>
 </html>
